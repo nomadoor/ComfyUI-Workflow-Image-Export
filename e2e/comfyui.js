@@ -6,7 +6,6 @@ import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const EXTENSION_URL = "/extensions/workflow-image-export";
 
 async function isUp(url) {
   try {
@@ -85,8 +84,25 @@ function writeImageFixture(inputDir) {
   return image;
 }
 
+// ComfyUI serves the extension under the name of its custom_nodes entry, which
+// can be a clone under any folder name or a symlink.
+function findExtensionUrl(comfyDir) {
+  const nodesDir = path.join(comfyDir, "custom_nodes");
+  const real = (p) => {
+    try {
+      return fs.realpathSync(p);
+    } catch (_) {
+      return null; // a broken symlink in custom_nodes
+    }
+  };
+  const self = real(REPO_ROOT);
+  const entry = fs.readdirSync(nodesDir).find((name) => real(path.join(nodesDir, name)) === self);
+  if (!entry) throw new Error(`${nodesDir} does not contain this checkout. Put this repository there, or symlink it.`);
+  return `/extensions/${entry}`;
+}
+
 // The served extension must be this checkout, or the run tests some other copy.
-async function assertServesThisCheckout(url) {
+async function assertServesThisCheckout(url, extension) {
   const webRoot = path.join(REPO_ROOT, "web");
   const files = [];
   const walk = (dir) => {
@@ -99,19 +115,19 @@ async function assertServesThisCheckout(url) {
   walk(webRoot);
   for (const file of files) {
     const rel = path.relative(webRoot, file).split(path.sep).join("/");
-    const response = await fetch(`${url}${EXTENSION_URL}/${rel}`);
+    const response = await fetch(`${url}${extension}/${rel}`);
     const served = response.ok ? await response.text() : null;
     if (served !== fs.readFileSync(file, "utf8")) {
       throw new Error(
-        `${url} does not serve this checkout (${rel}: HTTP ${response.status}${response.ok ? ", content differs" : ""}). ` +
-        "Put this repository in the ComfyUI custom_nodes folder, or symlink it there."
+        `${url} does not serve this checkout at ${extension} (${rel}: HTTP ${response.status}${response.ok ? ", content differs" : ""}).`
       );
     }
   }
 }
 
 async function stopChild(child) {
-  if (child.exitCode !== null || child.signalCode !== null) return;
+  // No pid: the process was never created, so no exit event will come.
+  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
   const exited = new Promise((resolve) => child.once("exit", resolve));
   child.kill("SIGTERM");
   const timer = setTimeout(() => child.kill("SIGKILL"), 15_000);
@@ -126,6 +142,7 @@ export async function startComfyUI(outDir) {
   const port = Number(process.env.E2E_PORT || 8199);
   const url = `http://127.0.0.1:${port}`;
   if (await isUp(url)) throw new Error(`Port ${port} is already in use; set E2E_PORT.`);
+  const extension = findExtensionUrl(comfyDir);
 
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "cwie-e2e-"));
   const inputDir = path.join(workDir, "input");
@@ -148,6 +165,10 @@ export async function startComfyUI(outDir) {
   const log = fs.openSync(logFile, "w");
   const child = spawn(python, args, { cwd: comfyDir, stdio: ["ignore", log, log] });
   fs.closeSync(log);
+  const spawned = new Promise((resolve, reject) => {
+    child.once("spawn", resolve);
+    child.once("error", reject);
+  });
 
   const stop = async () => {
     await stopChild(child);
@@ -155,11 +176,12 @@ export async function startComfyUI(outDir) {
     fs.rmSync(workDir, { recursive: true, force: true });
   };
   try {
+    await spawned;
     await waitUntilUp(url, child, logFile, 300_000);
-    await assertServesThisCheckout(url);
+    await assertServesThisCheckout(url, extension);
   } catch (error) {
     await stop();
     throw error;
   }
-  return { url, media, stop };
+  return { url, extension, media, stop };
 }

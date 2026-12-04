@@ -66,7 +66,7 @@ for (const renderer of ["legacy", "node2"]) {
     let session;
 
     before(async () => {
-      session = await openComfyUI(browser, server.url, renderer);
+      session = await openComfyUI(browser, server, renderer);
       assert.equal(session.backend, renderer, `the page came up as ${session.backend}`);
     });
 
@@ -81,7 +81,7 @@ for (const renderer of ["legacy", "node2"]) {
       await reloadComfyUI(session.page);
       const geometry = await buildGraph(session.page, { nodes, links, settleMs });
       await beforeExport?.(session.page);
-      const exported = await exportImage(session.page, { background: "solid", solidColor: BACKGROUND, ...options });
+      const exported = await exportImage(session, { background: "solid", solidColor: BACKGROUND, ...options });
       const ext = exported.type === "image/webp" ? "webp" : "png";
       fs.writeFileSync(path.join(OUT_DIR, `${session.frontend}-${renderer}-${name}.${ext}`), exported.bytes);
       const placed = nodes.map((node) => ({ ...node, ...geometry[node.id] }));

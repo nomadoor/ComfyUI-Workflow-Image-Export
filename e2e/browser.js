@@ -1,7 +1,5 @@
 import { chromium } from "playwright";
 
-const EXTENSION_URL = "/extensions/workflow-image-export/js";
-
 // Nodes 2.0 export records the tab through getDisplayMedia, which needs a headed
 // browser that accepts the tab-capture prompt on its own.
 export function launchBrowser() {
@@ -30,7 +28,8 @@ export async function reloadComfyUI(page) {
   await waitForComfyUI(page);
 }
 
-export async function openComfyUI(browser, url, renderer) {
+// server comes from startComfyUI: its url and the path the extension is served at.
+export async function openComfyUI(browser, { url, extension }, renderer) {
   const context = await browser.newContext({ viewport: { width: 1600, height: 900 } });
   const settings = {
     "Comfy.VueNodes.Enabled": renderer === "node2",
@@ -45,11 +44,12 @@ export async function openComfyUI(browser, url, renderer) {
   page.on("pageerror", (error) => logs.push(`[pageerror] ${error.stack || error}`));
   await page.goto(url);
   await waitForComfyUI(page);
+  const extensionUrl = `${extension}/js`;
   const info = await page.evaluate(async (extensionUrl) => {
     const { detectBackend } = await import(`${extensionUrl}/core/detect.js`);
     return { frontend: window.__COMFYUI_FRONTEND_VERSION__ || null, backend: detectBackend() };
-  }, EXTENSION_URL);
-  return { context, page, logs, ...info };
+  }, extensionUrl);
+  return { context, page, logs, extensionUrl, ...info };
 }
 
 // spec.nodes: [{ id, type, pos, size, marker, widgets: { name: value }, selected }]
@@ -105,7 +105,7 @@ export async function buildGraph(page, spec) {
   ])));
 }
 
-export async function exportImage(page, overrides = {}) {
+export async function exportImage({ page, extensionUrl }, overrides = {}) {
   const result = await page.evaluate(async ({ extensionUrl, overrides }) => {
     const { capture, detectBackendType } = await import(`${extensionUrl}/core/capture/index.js`);
     const { DEFAULTS } = await import(`${extensionUrl}/core/settings_state.js`);
@@ -119,7 +119,7 @@ export async function exportImage(page, overrides = {}) {
     let binary = "";
     for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
     return { base64: btoa(binary), type: blob.type, warnings: blob.cwieWarnings || [] };
-  }, { extensionUrl: EXTENSION_URL, overrides });
+  }, { extensionUrl, overrides });
   const { base64, ...rest } = result;
   return { ...rest, bytes: Buffer.from(base64, "base64") };
 }
