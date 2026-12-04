@@ -1,0 +1,164 @@
+name: Frontend E2E
+
+# Runs the export E2E against the ComfyUI frontend versions users get: the
+# latest comfyui-frontend-package on PyPI and the version ComfyUI pins.
+# The daily run only tests a version once per commit of this repository.
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      frontend_version:
+        description: "Frontend version to test (empty: latest on PyPI and ComfyUI's pin)"
+        required: false
+  pull_request:
+    branches: [dev, main]
+    paths:
+      - "web/**"
+      - "e2e/**"
+      - "package.json"
+      - ".github/workflows/frontend-e2e.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  versions:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+    steps:
+      - id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.frontend_version }}
+        run: |
+          set -euo pipefail
+          pin=$(curl -fsSL https://raw.githubusercontent.com/Comfy-Org/ComfyUI/master/requirements.txt | tr -d '\r' | sed -n 's/^comfyui-frontend-package==//p')
+          latest=$(curl -fsSL https://pypi.org/pypi/comfyui-frontend-package/json | jq -r .info.version)
+          echo "ComfyUI pins '$pin', PyPI latest is '$latest'"
+          if [ -n "$INPUT_VERSION" ]; then
+            candidates="$INPUT_VERSION"
+          else
+            candidates=$(printf '%s\n%s\n' "$pin" "$latest" | sort -uV)
+          fi
+          versions=()
+          for v in $candidates; do
+            if ! [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::'$v' is not a frontend version"
+              exit 1
+            fi
+            key="frontend-e2e-passed-$v-$GITHUB_SHA"
+            if [ "$GITHUB_EVENT_NAME" = "schedule" ] &&
+               [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=$key" --jq .total_count)" != "0" ]; then
+              echo "$v already passed on $GITHUB_SHA"
+              continue
+            fi
+            versions+=("$v")
+          done
+          if [ "${#versions[@]}" -eq 0 ]; then
+            echo "matrix=[]" >> "$GITHUB_OUTPUT"
+          else
+            echo "testing: ${versions[*]}"
+            echo "matrix=$(printf '%s\n' "${versions[@]}" | jq -Rnc '[inputs]')" >> "$GITHUB_OUTPUT"
+          fi
+
+  e2e:
+    needs: versions
+    if: needs.versions.outputs.matrix != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        frontend: ${{ fromJSON(needs.versions.outputs.matrix) }}
+    env:
+      FRONTEND: ${{ matrix.frontend }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Comfy-Org/ComfyUI
+          path: ComfyUI
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: ComfyUI/custom_nodes/workflow-image-export
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # The frontend comes from PyPI, the package users install.
+      - name: Install ComfyUI (CPU) and the frontend
+        run: |
+          pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cpu
+          pip install -r ComfyUI/requirements.txt
+          pip install "comfyui-frontend-package==$FRONTEND"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install Playwright, ffmpeg and Xvfb
+        working-directory: ComfyUI/custom_nodes/workflow-image-export
+        run: |
+          npm install
+          npx playwright install --with-deps chromium
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg xvfb
+      # Nodes 2.0 export records the tab, which needs a headed browser, so run under Xvfb.
+      - name: Run E2E
+        working-directory: ComfyUI/custom_nodes/workflow-image-export
+        env:
+          COMFYUI_DIR: ${{ github.workspace }}/ComfyUI
+          COMFYUI_PYTHON: python
+          E2E_OUT: ${{ github.workspace }}/e2e-output
+        run: xvfb-run -a -s "-screen 0 1920x1080x24" npm run e2e
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-${{ matrix.frontend }}
+          path: e2e-output
+          if-no-files-found: ignore
+      - name: Remember the pass
+        if: success() && github.event_name != 'pull_request'
+        run: |
+          mkdir -p .e2e-passed
+          echo "$FRONTEND $GITHUB_SHA" > .e2e-passed/version
+      # A manual rerun of a version that already passed finds the key taken; that is not a failure.
+      - uses: actions/cache/save@v4
+        if: success() && github.event_name != 'pull_request'
+        continue-on-error: true
+        with:
+          path: .e2e-passed
+          key: frontend-e2e-passed-${{ matrix.frontend }}-${{ github.sha }}
+
+  report:
+    needs: [versions, e2e]
+    if: failure() && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open an issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSIONS: ${{ needs.versions.outputs.matrix }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          versions=$(jq -r 'join(", ")' <<< "${VERSIONS:-[]}")
+          title="フロントエンド ${versions:-?} で書き出しのE2Eが失敗"
+          existing=$(gh issue list --state open --limit 100 --json number,title | jq -r --arg t "$title" '.[] | select(.title == $t) | .number')
+          if [ -n "$existing" ]; then
+            echo "issue #$existing is already open"
+            exit 0
+          fi
+          body=$(cat <<EOF
+          ComfyUIフロントエンド ${versions:-?} の書き出しE2E（Frontend E2E）が失敗した。
+
+          - 実行: $RUN_URL
+          - 書き出し画像とComfyUIのログは、実行ページのartifact（e2e-<版>）にある。
+          - 手元では \`FRONTEND_VERSION=<版> COMFYUI_DIR=<ComfyUI> npm run e2e\` で再現できる。
+          EOF
+          )
+          gh issue create --title "$title" --body "$body"
