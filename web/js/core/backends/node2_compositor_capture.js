@@ -222,29 +222,29 @@ function ensureNode2CaptureStyle() {
   const style = document.createElement("style");
   style.id = NODE2_CAPTURE_STYLE_ID;
   style.textContent = `
-    html.cwie-node2-capturing [data-testid="selection-toolbox"],
-    html.cwie-node2-capturing [data-testid="node-searchbox-popover"],
-    html.cwie-node2-capturing .p-tooltip,
-    html.cwie-node2-capturing .p-contextmenu,
-    html.cwie-node2-capturing .litegraph.litecontextmenu,
+    html.cwie-node2-hiding-chrome [data-testid="selection-toolbox"],
+    html.cwie-node2-hiding-chrome [data-testid="node-searchbox-popover"],
+    html.cwie-node2-hiding-chrome .p-tooltip,
+    html.cwie-node2-hiding-chrome .p-contextmenu,
+    html.cwie-node2-hiding-chrome .litegraph.litecontextmenu,
     html.cwie-node2-capturing .cwie-backdrop,
     html.cwie-node2-capturing .cwie-dialog-backdrop,
-    html.cwie-node2-capturing #comfyui-body-top,
-    html.cwie-node2-capturing #comfyui-body-left,
-    html.cwie-node2-capturing #comfyui-body-right,
-    html.cwie-node2-capturing #comfyui-body-bottom,
-    html.cwie-node2-capturing [data-testid*="toolbar" i],
-    html.cwie-node2-capturing [data-testid*="menu" i],
-    html.cwie-node2-capturing [data-testid*="selection" i],
-    html.cwie-node2-capturing [class*="toolbar" i],
-    html.cwie-node2-capturing [class*="palette" i],
-    html.cwie-node2-capturing [class*="actionbar" i],
-    html.cwie-node2-capturing [class*="topbar" i] {
+    html.cwie-node2-hiding-chrome #comfyui-body-top,
+    html.cwie-node2-hiding-chrome #comfyui-body-left,
+    html.cwie-node2-hiding-chrome #comfyui-body-right,
+    html.cwie-node2-hiding-chrome #comfyui-body-bottom,
+    html.cwie-node2-hiding-chrome [data-testid*="toolbar" i],
+    html.cwie-node2-hiding-chrome [data-testid*="menu" i],
+    html.cwie-node2-hiding-chrome [data-testid*="selection" i],
+    html.cwie-node2-hiding-chrome [class*="toolbar" i],
+    html.cwie-node2-hiding-chrome [class*="palette" i],
+    html.cwie-node2-hiding-chrome [class*="actionbar" i],
+    html.cwie-node2-hiding-chrome [class*="topbar" i] {
       visibility: hidden !important;
       pointer-events: none !important;
     }
 
-    html.cwie-node2-capturing #graph-canvas-container > :not(#graph-canvas):not([data-testid="transform-pane"]):not(canvas:not([id])) {
+    html.cwie-node2-hiding-chrome #graph-canvas-container > :not(#graph-canvas):not([data-testid="transform-pane"]):not(canvas:not([id])):not(:has(#graph-canvas, [data-testid="transform-pane"])) {
       visibility: hidden !important;
     }
 
@@ -578,8 +578,8 @@ function hideNode2CaptureChrome(hider) {
   if (!root) return;
   const keepTree = [graphCanvas, linkOverlayCanvas].filter(Boolean);
   const shouldKeep = (el) => {
-    if (!el || el === root || el === transformPane) return true;
-    if (keepTree.some((keep) => el === keep || keep.contains(el))) return true;
+    if (!el || el === root || el === transformPane || el.contains(transformPane)) return true;
+    if (keepTree.some((keep) => el === keep || keep.contains(el) || el.contains(keep))) return true;
     return vueNodes.some((node) => el === node || node.contains(el) || el.contains(node));
   };
   for (const el of asArray(root.querySelectorAll("*"))) {
@@ -630,7 +630,7 @@ function hideIntersectingChrome(hider) {
   const keep = [root, graphCanvas, transformPane, linkOverlayCanvas].filter(Boolean);
   for (const el of asArray(document.body.querySelectorAll("*"))) {
     if (!(el instanceof HTMLElement)) continue;
-    if (keep.includes(el)) continue;
+    if (keep.some((layer) => el === layer || el.contains(layer))) continue;
     if (vueNodes.some((node) => el === node || node.contains(el) || el.contains(node))) continue;
     if (el.closest(".cwie-dialog") || el.closest(".cwie-backdrop")) continue;
     const rect = el.getBoundingClientRect();
@@ -649,6 +649,28 @@ function hideIntersectingChrome(hider) {
     if (!positioned) continue;
     hider.hide(el);
   }
+}
+
+function hideNode2Chrome(hider, log) {
+  document.documentElement.classList.add("cwie-node2-hiding-chrome");
+  hideNode2CaptureChrome(hider);
+  hideKnownComfyChrome(hider);
+  hideIntersectingChrome(hider);
+  const { graphCanvas, transformPane, linkOverlayCanvas, vueNodes } = getNode2Layers();
+  const graphVisible = isVisibleElement(graphCanvas) &&
+    isVisibleElement(transformPane) &&
+    (!linkOverlayCanvas || isVisibleElement(linkOverlayCanvas)) &&
+    (!vueNodes.length || vueNodes.some(isVisibleElement));
+  if (graphVisible) return;
+  // A frontend layout change made the chrome hiding cover the graph itself.
+  // An export with UI chrome in it beats an export of an empty canvas.
+  hider.restore();
+  document.documentElement.classList.remove("cwie-node2-hiding-chrome");
+  logStep(log, "chrome.hide.reverted", {
+    graphCanvas: describeElement(graphCanvas),
+    transformPane: describeElement(transformPane),
+    vueNodes: vueNodes.length,
+  });
 }
 
 function collectNode2VisualRects(root) {
@@ -1714,9 +1736,7 @@ async function withNode2PreparedCapture(options, fn) {
     mediaFreezer = createNode2MediaFreezer(getNode2Layers().root, stream, log);
     await backgroundOverride.apply();
     await canvasInfoHider.hide();
-    hideNode2CaptureChrome(chromeHider);
-    hideKnownComfyChrome(chromeHider);
-    hideIntersectingChrome(chromeHider);
+    hideNode2Chrome(chromeHider, log);
     await waitForNode2CaptureUiSettle();
     prepared = await prepareFrameCaptureFromStream(
       stream,
@@ -1745,6 +1765,7 @@ async function withNode2PreparedCapture(options, fn) {
     cursorHider?.remove();
     stopStream(stream);
     chromeHider.restore();
+    document.documentElement.classList.remove("cwie-node2-hiding-chrome");
     await backgroundOverride.restore();
     await canvasInfoHider.restore();
     await mediaFreezer?.restore();
@@ -2165,9 +2186,7 @@ async function captureNode2TiledFromFit(fitInfo, options = {}) {
     mediaFreezer = createNode2MediaFreezer(root, stream, log);
     await backgroundOverride.apply();
     await canvasInfoHider.hide();
-    hideNode2CaptureChrome(chromeHider);
-    hideKnownComfyChrome(chromeHider);
-    hideIntersectingChrome(chromeHider);
+    hideNode2Chrome(chromeHider, log);
     await waitForNode2CaptureUiSettle();
     prepared = await prepareFrameCaptureFromStream(
       stream,
@@ -2510,6 +2529,7 @@ async function captureNode2TiledFromFit(fitInfo, options = {}) {
     releaseHiddenVideo(prepared?.video);
     stopStream(stream);
     chromeHider.restore();
+    document.documentElement.classList.remove("cwie-node2-hiding-chrome");
     await backgroundOverride.restore();
     await canvasInfoHider.restore();
     await mediaFreezer?.restore();
