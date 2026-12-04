@@ -98,7 +98,7 @@ function findExtensionUrl(comfyDir) {
   const self = real(REPO_ROOT);
   const entry = fs.readdirSync(nodesDir).find((name) => real(path.join(nodesDir, name)) === self);
   if (!entry) throw new Error(`${nodesDir} does not contain this checkout. Put this repository there, or symlink it.`);
-  return `/extensions/${entry}`;
+  return `/extensions/${encodeURIComponent(entry)}`;
 }
 
 // The served extension must be this checkout, or the run tests some other copy.
