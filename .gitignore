@@ -35,3 +35,6 @@ ops/log/
 # OS junk
 .DS_Store
 Thumbs.db
+
+# E2E
+e2e-output/

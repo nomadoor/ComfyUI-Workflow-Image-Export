@@ -60,6 +60,8 @@ This file defines working rules for coding agents in this repository.
   - settings/state/storage modules
 - `npm test` runs every `tests/**/*.test.js`. `tests/smoke/module_rules.test.js` checks the module rules above.
 - Prefer structural assertions over golden image tests.
+- `npm run e2e` exports real graphs in Classic and Nodes 2.0 through a headed Chromium and reads the images back by colour: marker nodes in place, no UI in the background, links, Markdown and textarea text, image and video previews (core and VHS), a huge graph, embedding, WebP, transparency, padding, selection, the context menu and dialog. It starts its own ComfyUI from `COMFYUI_DIR` (a checkout with this repository in `custom_nodes`), on the frontend in `FRONTEND_VERSION` when set, or uses `COMFYUI_URL`. Run `npx playwright install chromium` once; it needs a display and `ffmpeg` for the video cases. Images land in `e2e-output/`.
+- Run `npm run e2e` for each new ComfyUI frontend version and before merging changes to capture, overlay or rendering code.
 - Check browser/ComfyUI integration behavior by hand when possible, in the renderer(s) the change touches, and write what was checked in the PR description.
 
 ## Stop And Ask
