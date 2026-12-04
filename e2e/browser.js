@@ -11,6 +11,8 @@ export function launchBrowser() {
       "--auto-accept-this-tab-capture",
       "--auto-select-tab-capture-source-by-title=ComfyUI",
       "--enable-usermedia-screen-capturing",
+      // Without a window manager (Xvfb) the window would stay smaller than the viewport.
+      "--window-size=1600,1000",
     ],
   });
 }
@@ -89,8 +91,14 @@ export async function buildGraph(page, spec) {
     app.graph.setDirtyCanvas(true, true);
     window.__cwieE2eNodes = created;
   }, spec);
-  // Let Vue mount node components and media elements load.
+  // Let Vue mount node components, then wait for media previews to have pixels.
   await page.waitForTimeout(spec.settleMs ?? 2500);
+  await page.waitForFunction(() => {
+    const nodes = [...window.__cwieE2eNodes.values()];
+    const images = [...document.querySelectorAll("img"), ...nodes.flatMap((node) => node.imgs || [])];
+    return images.every((img) => img.complete) &&
+      [...document.querySelectorAll("video")].every((video) => video.readyState >= 2);
+  }, null, { timeout: 30_000 });
   // Media previews grow their nodes, so report the geometry the export will see.
   return page.evaluate(() => Object.fromEntries([...window.__cwieE2eNodes].map(([id, node]) => [
     id, { pos: [node.pos[0], node.pos[1]], size: [node.size[0], node.size[1]] },
@@ -105,24 +113,27 @@ export async function exportImage(page, overrides = {}) {
     const state = { ...DEFAULTS, scopeSelected: false, scopeOpacity: 40, debug: true, ...overrides };
     const options = resolveExportCaptureOptions(state, { isNode2Backend: detectBackendType() === "node2" });
     const blob = await capture(options);
+    // Kept for analyzeImage, so the image does not travel back into the page.
+    window.__cwieE2eLastExport = blob;
     const bytes = new Uint8Array(await blob.arrayBuffer());
     let binary = "";
     for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
     return { base64: btoa(binary), type: blob.type, warnings: blob.cwieWarnings || [] };
   }, { extensionUrl: EXTENSION_URL, overrides });
-  return { ...result, bytes: Buffer.from(result.base64, "base64") };
+  const { base64, ...rest } = result;
+  return { ...rest, bytes: Buffer.from(base64, "base64") };
 }
 
-// Reads the export back in the page: where the marker colour sits, and how much
-// of the image outside the nodes differs from the background colour.
-export async function analyzeImage(page, exported, { marker, background, nodes, probes }) {
-  return page.evaluate(async ({ base64, type, marker, background, nodes, probes }) => {
-    const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-    const bitmap = await createImageBitmap(new Blob([bytes], { type }));
+// Reads the last export back in the page: where the marker colour sits, and how
+// much of the image outside the nodes differs from the background colour.
+export async function analyzeImage(page, { marker, background, nodes, probes }) {
+  return page.evaluate(async ({ marker, background, nodes, probes }) => {
+    const bitmap = await createImageBitmap(window.__cwieE2eLastExport);
     const { width, height } = bitmap;
     const canvas = new OffscreenCanvas(width, height);
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
     ctx.drawImage(bitmap, 0, 0);
+    bitmap.close();
     const data = ctx.getImageData(0, 0, width, height).data;
     const parse = (hex) => [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
     const near = (i, rgb, tol) =>
@@ -179,32 +190,44 @@ export async function analyzeImage(page, exported, { marker, background, nodes, 
     // Fit image = graph * scale + offset from the marker nodes, matched in reading order.
     const sortKey = (a, b) => (a.y - b.y) || (a.x - b.x);
     const markerNodes = nodes.filter((n) => n.marker).map((n) => ({ ...n, x: n.pos[0], y: n.pos[1] })).sort(sortKey);
-    const sortedBlobs = [...blobs].sort((a, b) => (Math.round(a.y / 40) - Math.round(b.y / 40)) || (a.x - b.x));
+    // Blobs whose tops are within a quarter of a node height share a row; rows read left to right.
+    const byTop = [...blobs].sort((a, b) => a.y - b.y);
+    const rowGap = 0.25 * (byTop.map((b) => b.h).sort((a, b) => a - b)[Math.floor(byTop.length / 2)] || 0);
+    const rows = [];
+    for (const blob of byTop) {
+      const row = rows.at(-1);
+      if (row && blob.y - row[0].y <= rowGap) row.push(blob);
+      else rows.push([blob]);
+    }
+    const sortedBlobs = rows.flatMap((row) => row.sort((a, b) => a.x - b.x));
     let fit = null;
     if (markerNodes.length >= 2 && sortedBlobs.length === markerNodes.length) {
       const solve = (gs, is) => {
         const n = gs.length, mg = gs.reduce((s, v) => s + v, 0) / n, mi = is.reduce((s, v) => s + v, 0) / n;
         let num = 0, den = 0;
         gs.forEach((g, k) => { num += (g - mg) * (is[k] - mi); den += (g - mg) ** 2; });
-        const scale = den ? num / den : 1;
-        return { scale, offset: mi - scale * mg };
+        return den ? { scale: num / den, offset: mi - (num / den) * mg } : null;
       };
       const fx = solve(markerNodes.map((n) => n.pos[0] + n.size[0] / 2), sortedBlobs.map((b) => b.x + b.w / 2));
       const fy = solve(markerNodes.map((n) => n.pos[1] + n.size[1] / 2), sortedBlobs.map((b) => b.y + b.h / 2));
-      const errors = markerNodes.map((n, k) => {
-        const b = sortedBlobs[k];
-        return Math.hypot(
-          (b.x + b.w / 2) - (fx.offset + fx.scale * (n.pos[0] + n.size[0] / 2)),
-          (b.y + b.h / 2) - (fy.offset + fy.scale * (n.pos[1] + n.size[1] / 2)),
-        ) / (fx.scale * Math.min(n.size[0], n.size[1]));
-      });
-      fit = { sx: fx.scale, sy: fy.scale, ox: fx.offset, oy: fy.offset, worstError: Math.max(...errors) };
+      // Marker nodes must differ in both x and y, or one scale cannot be measured.
+      if (fx && fy) {
+        const errors = markerNodes.map((n, k) => {
+          const b = sortedBlobs[k];
+          return Math.hypot(
+            (b.x + b.w / 2) - (fx.offset + fx.scale * (n.pos[0] + n.size[0] / 2)),
+            (b.y + b.h / 2) - (fy.offset + fy.scale * (n.pos[1] + n.size[1] / 2)),
+          ) / (fx.scale * Math.min(n.size[0], n.size[1]));
+        });
+        fit = { sx: fx.scale, sy: fy.scale, ox: fx.offset, oy: fy.offset, worstError: Math.max(...errors) };
+      }
     }
 
-    // Pixels outside every node (title and a margin included) that are not the background colour.
+    // Pixels outside every node (title and a margin included): how many are not the
+    // background colour, and how many are not transparent.
     const bgRgb = background ? parse(background) : null;
     let stray = null;
-    if (background && fit) {
+    if (fit) {
       const pad = 48;
       const rects = nodes.map((n) => ({
         x0: fit.ox + fit.sx * (n.pos[0] - pad),
@@ -212,15 +235,17 @@ export async function analyzeImage(page, exported, { marker, background, nodes, 
         x1: fit.ox + fit.sx * (n.pos[0] + n.size[0] + pad),
         y1: fit.oy + fit.sy * (n.pos[1] + n.size[1] + pad),
       }));
-      let outside = 0, off = 0;
+      let outside = 0, off = 0, opaque = 0;
       for (let y = 0; y < height; y += step * 2) {
         for (let x = 0; x < width; x += step * 2) {
           if (rects.some((r) => x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1)) continue;
+          const i = (y * width + x) * 4;
           outside += 1;
-          if (!near((y * width + x) * 4, bgRgb, 12)) off += 1;
+          if (bgRgb && !near(i, bgRgb, 12)) off += 1;
+          if (data[i + 3] > 10) opaque += 1;
         }
       }
-      stray = { outside, off, ratio: outside ? off / outside : 0 };
+      stray = { outside, ratio: outside ? off / outside : 0, opaqueRatio: outside ? opaque / outside : 0 };
     }
 
     // probes: { name: { rect: [x, y, w, h] in graph space, color } } -> pixel counts in that area.
@@ -233,20 +258,18 @@ export async function analyzeImage(page, exported, { marker, background, nodes, 
       const x1 = Math.min(width, Math.ceil(fit.ox + fit.sx * (gx + gw2)));
       const y1 = Math.min(height, Math.ceil(fit.oy + fit.sy * (gy + gh2)));
       const colorRgb = probe.color ? parse(probe.color) : null;
-      let total = 0, offBackground = 0, offMarker = 0, matches = 0, bright = 0;
+      let total = 0, offBackground = 0, matches = 0, bright = 0;
       for (let y = y0; y < y1; y += 1) {
         for (let x = x0; x < x1; x += 1) {
           const i = (y * width + x) * 4;
           total += 1;
           if (bgRgb && !near(i, bgRgb, 12)) offBackground += 1;
-          if (!near(i, markerRgb, 48)) offMarker += 1;
           if (colorRgb && near(i, colorRgb, 48)) matches += 1;
           if (data[i] + data[i + 1] + data[i + 2] > 3 * 150) bright += 1;
         }
       }
-      probeStats[name] = { total, offBackground: offBackground / (total || 1), offMarker: offMarker / (total || 1), matches: matches / (total || 1), bright: bright / (total || 1) };
+      probeStats[name] = { total, offBackground: offBackground / (total || 1), matches: matches / (total || 1), bright: bright / (total || 1) };
     }
-    const cornerAlpha = data[3];
-    return { width, height, blobs: sortedBlobs, fit, stray, probes: probeStats, cornerAlpha };
-  }, { base64: exported.base64, type: exported.type, marker, background, nodes, probes });
+    return { width, height, blobs: sortedBlobs, fit, stray, probes: probeStats };
+  }, { marker, background, nodes, probes });
 }

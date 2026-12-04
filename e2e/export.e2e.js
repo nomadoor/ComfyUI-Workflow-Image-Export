@@ -15,7 +15,7 @@ let browser;
 
 before(async () => {
   fs.mkdirSync(OUT_DIR, { recursive: true });
-  server = await startComfyUI();
+  server = await startComfyUI(OUT_DIR);
   browser = await launchBrowser();
 });
 
@@ -34,11 +34,11 @@ function markerGrid(rows, cols, prefix = "m") {
   return nodes;
 }
 
-// Two marker nodes give the analysis its graph-to-image mapping.
-function anchors(y = 0) {
+// Two marker nodes, apart in x and y, give the analysis its graph-to-image mapping.
+function anchors() {
   return [
-    { id: "anchorA", type: "VAEDecode", pos: [0, y], size: [300, 200], marker: MARKER },
-    { id: "anchorB", type: "VAEDecode", pos: [900, y], size: [300, 200], marker: MARKER },
+    { id: "anchorA", type: "VAEDecode", pos: [0, 0], size: [300, 200], marker: MARKER },
+    { id: "anchorB", type: "VAEDecode", pos: [900, 120], size: [300, 200], marker: MARKER },
   ];
 }
 
@@ -86,7 +86,7 @@ for (const renderer of ["legacy", "node2"]) {
       fs.writeFileSync(path.join(OUT_DIR, `${session.frontend}-${renderer}-${name}.${ext}`), exported.bytes);
       const placed = nodes.map((node) => ({ ...node, ...geometry[node.id] }));
       const background = (options?.background ?? "solid") === "solid" ? BACKGROUND : null;
-      const analysis = await analyzeImage(session.page, exported, {
+      const analysis = await analyzeImage(session.page, {
         marker: MARKER,
         background,
         nodes: placed,
@@ -98,6 +98,7 @@ for (const renderer of ["legacy", "node2"]) {
     function assertNodesInPlace(analysis, count) {
       assert.equal(analysis.blobs.length, count, `expected ${count} marker nodes in the export, found ${analysis.blobs.length}`);
       assert.ok(analysis.fit, "marker nodes could not be matched to the graph");
+      assert.ok(analysis.fit.sx > 0 && analysis.fit.sy > 0, `the export is flipped (${analysis.fit.sx}, ${analysis.fit.sy})`);
       assert.ok(analysis.fit.worstError < 0.1, `a node is out of place (error ${analysis.fit.worstError.toFixed(3)})`);
       assert.ok(Math.abs(analysis.fit.sx - analysis.fit.sy) / analysis.fit.sx < 0.03, `x and y scales differ (${analysis.fit.sx}, ${analysis.fit.sy})`);
     }
@@ -122,6 +123,7 @@ for (const renderer of ["legacy", "node2"]) {
       const download = page.waitForEvent("download", { timeout: 120_000 });
       await dialog.locator("button", { hasText: /^Export/ }).click();
       const file = await (await download).path();
+      assert.ok(file, "the download did not finish");
       const bytes = fs.readFileSync(file);
       assert.equal(bytes.toString("latin1", 1, 4), "PNG");
       assert.ok(readPngText(bytes, "workflow"), "the downloaded PNG has no workflow");
@@ -138,11 +140,11 @@ for (const renderer of ["legacy", "node2"]) {
     test("links are drawn", async () => {
       const nodes = [
         { id: "a", type: "VAEDecode", pos: [0, 0], size: [300, 200], marker: MARKER },
-        { id: "b", type: "PreviewImage", pos: [700, 0], size: [300, 200], marker: MARKER },
+        { id: "b", type: "PreviewImage", pos: [700, 120], size: [300, 200], marker: MARKER },
       ];
       const { analysis } = await run("links", nodes, {
         links: [["a", 0, "b", 0]],
-        probes: () => ({ gap: { rect: [340, -20, 320, 240] } }),
+        probes: () => ({ gap: { rect: [340, -20, 320, 360] } }),
       });
       assertNodesInPlace(analysis, 2);
       assert.ok(analysis.probes.gap.offBackground > 0.004, `no link between the nodes (${analysis.probes.gap.offBackground})`);
@@ -153,6 +155,7 @@ for (const renderer of ["legacy", "node2"]) {
       const probes = (g) => ({ body: { rect: bodyRect(g.note, 24) } });
       const empty = await run("markdown-empty", note(""), { probes });
       const full = await run("markdown", note(HEAVY_TEXT), { probes });
+      assertNodesInPlace(empty.analysis, 2);
       assertNodesInPlace(full.analysis, 2);
       const gain = full.analysis.probes.body.bright - empty.analysis.probes.body.bright;
       assert.ok(gain > 0.05, `Markdown text did not show up (bright ${empty.analysis.probes.body.bright} -> ${full.analysis.probes.body.bright})`);
@@ -163,6 +166,7 @@ for (const renderer of ["legacy", "node2"]) {
       const probes = (g) => ({ body: { rect: bodyRect(g.clip, 40) } });
       const empty = await run("textarea-empty", prompt(""), { probes });
       const full = await run("textarea", prompt(HEAVY_TEXT), { probes });
+      assertNodesInPlace(empty.analysis, 2);
       assertNodesInPlace(full.analysis, 2);
       const gain = full.analysis.probes.body.bright - empty.analysis.probes.body.bright;
       assert.ok(gain > 0.05, `textarea text did not show up (bright ${empty.analysis.probes.body.bright} -> ${full.analysis.probes.body.bright})`);
@@ -178,10 +182,11 @@ for (const renderer of ["legacy", "node2"]) {
       assert.ok(analysis.probes.media.matches > 0.03, `the red image is missing (${analysis.probes.media.matches})`);
     });
 
-    for (const [type, widget] of [["LoadVideo", "file"], ["VHS_LoadVideo", "video"]]) {
+    // LoadVideo is a core node and must exist; VHS is a custom node that may not be installed.
+    for (const [type, widget, optional] of [["LoadVideo", "file", false], ["VHS_LoadVideo", "video", true]]) {
       test(`${type} preview is drawn`, async (t) => {
         if (!server.media.video) return t.skip("ffmpeg is not installed, so there is no test video");
-        if (!(await hasNodeType(type))) return t.skip(`${type} is not installed in this ComfyUI`);
+        if (optional && !(await hasNodeType(type))) return t.skip(`${type} is not installed in this ComfyUI`);
         const nodes = [...anchors(), { id: "media", type, pos: [0, 300], size: [400, 460], widgets: { [widget]: server.media.video } }];
         const { analysis } = await run(type, nodes, {
           settleMs: 8000,
@@ -218,7 +223,7 @@ for (const renderer of ["legacy", "node2"]) {
     test("transparent background", async () => {
       const { analysis } = await run("transparent", markerGrid(2, 3), { options: { background: "transparent" } });
       assertNodesInPlace(analysis, 6);
-      assert.equal(analysis.cornerAlpha, 0, "the corner is not transparent");
+      assert.ok(analysis.stray.opaqueRatio < 0.01, `${(analysis.stray.opaqueRatio * 100).toFixed(2)}% of the background is not transparent`);
     });
 
     if (renderer === "legacy") {
@@ -242,13 +247,14 @@ for (const renderer of ["legacy", "node2"]) {
       // A frontend layout change could make the UI hiding cover the graph (#65).
       // The export must then fall back to showing the UI rather than losing the nodes.
       test("nodes survive when UI hiding would cover the graph", async () => {
+        const logStart = session.logs.length;
         const { analysis } = await run("hiding-reverted", markerGrid(2, 3), {
           beforeExport: (page) => page.addStyleTag({
             content: "html.cwie-node2-hiding-chrome :has(> #graph-canvas) { visibility: hidden !important; }",
           }),
         });
         assertNodesInPlace(analysis, 6);
-        assert.ok(session.logs.some((line) => line.includes("chrome.hide.reverted")), "the UI hiding was not reverted");
+        assert.ok(session.logs.slice(logStart).some((line) => line.includes("chrome.hide.reverted")), "the UI hiding was not reverted");
       });
     }
   });
