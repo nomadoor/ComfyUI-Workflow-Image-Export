@@ -171,12 +171,19 @@ function getGraphRootFromTransformPane(transformPane) {
   return document.querySelector("#graph-canvas")?.parentElement || null;
 }
 
+// The link canvas sits next to #graph-canvas. Other id-less canvases under the
+// graph root, such as the minimap, are UI and must not be taken for it.
+function findLinkOverlayCanvas(graphCanvas) {
+  const siblings = graphCanvas?.parentElement ? asArray(graphCanvas.parentElement.children) : [];
+  return siblings.find((el) => el instanceof HTMLCanvasElement && el !== graphCanvas && !el.id) || null;
+}
+
 export function inspectNode2Targets() {
   const graphCanvas = document.querySelector("#graph-canvas") || app?.canvas?.canvas || null;
   const transformPane = document.querySelector('[data-testid="transform-pane"]');
   const root = getGraphRootFromTransformPane(transformPane);
-  const siblingCanvases = root ? asArray(root.querySelectorAll("canvas")) : [];
-  const linkOverlayCanvas = siblingCanvases.find((canvas) => canvas !== graphCanvas && !canvas.id) || null;
+  const rootCanvases = root ? asArray(root.querySelectorAll("canvas")) : [];
+  const linkOverlayCanvas = findLinkOverlayCanvas(graphCanvas);
   const vueNodeCount = transformPane?.querySelectorAll?.("[data-node-id]")?.length || 0;
 
   const candidates = {
@@ -194,7 +201,7 @@ export function inspectNode2Targets() {
       Object.entries(candidates).map(([key, value]) => [key, describeElement(value)])
     ),
     counts: {
-      rootCanvases: siblingCanvases.length,
+      rootCanvases: rootCanvases.length,
       vueNodes: vueNodeCount,
     },
     likelyNode2: Boolean(transformPane && linkOverlayCanvas),
@@ -206,8 +213,7 @@ function resolveTarget(name = "commonRoot") {
   const graphCanvas = document.querySelector("#graph-canvas") || app?.canvas?.canvas || null;
   const transformPane = document.querySelector('[data-testid="transform-pane"]');
   const commonRoot = getGraphRootFromTransformPane(transformPane);
-  const siblingCanvases = commonRoot ? asArray(commonRoot.querySelectorAll("canvas")) : [];
-  const linkOverlayCanvas = siblingCanvases.find((canvas) => canvas !== graphCanvas && !canvas.id) || null;
+  const linkOverlayCanvas = findLinkOverlayCanvas(graphCanvas);
   const targets = {
     commonRoot,
     transformPane,
@@ -342,8 +348,7 @@ function getNode2Layers() {
   const graphCanvas = document.querySelector("#graph-canvas") || app?.canvas?.canvas || null;
   const transformPane = document.querySelector('[data-testid="transform-pane"]');
   const root = getGraphRootFromTransformPane(transformPane);
-  const siblingCanvases = root ? asArray(root.querySelectorAll("canvas")) : [];
-  const linkOverlayCanvas = siblingCanvases.find((canvas) => canvas !== graphCanvas && !canvas.id) || null;
+  const linkOverlayCanvas = findLinkOverlayCanvas(graphCanvas);
   const vueNodes = transformPane ? asArray(transformPane.querySelectorAll("[data-node-id]")) : [];
   return { root, graphCanvas, transformPane, linkOverlayCanvas, vueNodes };
 }
