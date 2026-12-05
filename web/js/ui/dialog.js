@@ -325,22 +325,6 @@ export function openExportDialog({ onExportStarted, onExportFinished, log } = {}
     return row;
   }
 
-  const pngCompressionInput = document.createElement("input");
-  pngCompressionInput.type = "range";
-  pngCompressionInput.min = "0";
-  pngCompressionInput.max = "9";
-  pngCompressionInput.step = "1";
-  pngCompressionInput.className = "cwie-range";
-
-  const pngCompressionValue = document.createElement("span");
-  pngCompressionValue.className = "cwie-range-value";
-  pngCompressionValue.textContent = "6";
-
-  const pngCompressionWrapper = document.createElement("div");
-  pngCompressionWrapper.className = "cwie-range-wrapper";
-  pngCompressionWrapper.appendChild(pngCompressionInput);
-  pngCompressionWrapper.appendChild(pngCompressionValue);
-
   const maxLongEdgeInput = document.createElement("input");
   maxLongEdgeInput.type = "number";
   maxLongEdgeInput.min = "0";
@@ -358,7 +342,6 @@ export function openExportDialog({ onExportStarted, onExportFinished, log } = {}
       embedToggle.input.disabled = false;
       formatSelect.setDisabled(false);
       embedNote.textContent = "";
-      pngCompressionInput.disabled = false;
       webpNote.textContent = "";
       return;
     }
@@ -366,7 +349,6 @@ export function openExportDialog({ onExportStarted, onExportFinished, log } = {}
     embedToggle.input.checked = false;
     embedToggle.input.disabled = true;
     formatSelect.setDisabled(false);
-    pngCompressionInput.disabled = true;
 
     if (v === "webp") {
       embedNote.textContent =
@@ -468,8 +450,6 @@ export function openExportDialog({ onExportStarted, onExportFinished, log } = {}
     const nodeOpacity = Number.isFinite(Number(nextState.nodeOpacity)) ? nextState.nodeOpacity : 100;
     nodeOpacityInput.value = String(nodeOpacity);
     nodeOpacityValue.textContent = String(nodeOpacity);
-    pngCompressionInput.value = String(nextState.pngCompression);
-    pngCompressionValue.textContent = String(nextState.pngCompression);
     maxLongEdgeInput.value = String(nextState.maxLongEdge);
     const exceedMode = isNode2Backend ? "tile" : nextState.exceedMode;
     const exceedInput = exceedGroup.inputs.get(exceedMode);
@@ -495,7 +475,6 @@ export function openExportDialog({ onExportStarted, onExportFinished, log } = {}
       paddingInput.disabled = true;
       showLinksToggle.input.disabled = true;
       nodeOpacityInput.disabled = true;
-      pngCompressionInput.disabled = true;
       maxLongEdgeInput.disabled = true;
       scopeToggle.input.disabled = true;
       scopeOpacityInput.disabled = true;
@@ -515,7 +494,6 @@ export function openExportDialog({ onExportStarted, onExportFinished, log } = {}
       padding: paddingInput.value,
       showLinks: showLinksToggle.input.checked,
       nodeOpacity: nodeOpacityInput.value,
-      pngCompression: pngCompressionInput.value,
       maxLongEdge: maxLongEdgeInput.value,
       exceedMode: [...exceedGroup.inputs.values()].find((input) => input.checked)?.value,
     });
@@ -773,10 +751,6 @@ export function openExportDialog({ onExportStarted, onExportFinished, log } = {}
   });
   paddingInput.addEventListener("change", () => scheduleWebpCheck());
   showLinksToggle.input.addEventListener("change", () => handleChange());
-  pngCompressionInput.addEventListener("input", () => {
-    pngCompressionValue.textContent = pngCompressionInput.value;
-    handleChange();
-  });
   maxLongEdgeInput.addEventListener("change", () => {
     handleChange();
     scheduleWebpCheck();
@@ -1047,11 +1021,6 @@ export function openExportDialog({ onExportStarted, onExportFinished, log } = {}
     "Scope opacity is only available when selection scope is supported."
   ));
 
-  const pngCompressionRow = createRow("PNG Compression", pngCompressionWrapper);
-  advancedBody.appendChild(markNode2UnsupportedRow(
-    pngCompressionRow,
-    "PNG compression level is not applied to browser compositor capture."
-  ));
   const maxLongEdgeRow = createRow("Max long edge", maxLongEdgeInput);
   advancedBody.appendChild(markNode2UnsupportedRow(
     maxLongEdgeRow,

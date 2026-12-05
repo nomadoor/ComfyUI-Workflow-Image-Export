@@ -133,7 +133,6 @@ export async function renderTiledPng({
   bboxOverride,
   onProgress,
   perfLog,
-  compressionLevel,
   createRenderSession,
 }) {
   const session = await createRenderSession(workflowJson, { ...options, bboxOverride });
@@ -201,8 +200,7 @@ export async function renderTiledPng({
         return cropCanvas;
       },
       onProgress,
-      perfLog,
-      compressionLevel
+      perfLog
     );
   } finally {
     await session.cleanup();

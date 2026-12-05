@@ -14,7 +14,6 @@ import {
 } from "./render_graph_offscreen.js";
 import { embedWorkflowInPngBlob } from "./png_embed_workflow.js";
 import { shouldTile } from "./limits.js";
-import { clampPngCompression } from "./tiled_png_encoder.js";
 import { isCanvasTransparent, recoverTransparentCanvas } from "./transparent_recovery.js";
 import { renderTiled, renderTiledPng } from "./tiled_render.js";
 
@@ -176,9 +175,8 @@ export async function exportWorkflowPng(workflowJson, options = {}) {
     ? Math.min(100, Math.max(0, nodeOpacityRaw))
     : 100;
   const previewFast = Boolean(options.previewFast);
-  const pngCompression = clampPngCompression(options.pngCompression);
   const perfLog = createPerfLogger(debug, "[CWIE][ExportPng][perf]");
-  perfLog?.("start", { format, scale, previewFast, backgroundMode, pngCompression });
+  perfLog?.("start", { format, scale, previewFast, backgroundMode });
 
   const exportPxRatioRaw = Number(options.exportPxRatio);
   const exportPxRatio = Number.isFinite(exportPxRatioRaw)
@@ -333,7 +331,6 @@ export async function exportWorkflowPng(workflowJson, options = {}) {
         bboxOverride,
         onProgress: reportProgress,
         perfLog,
-        compressionLevel: pngCompression,
         createRenderSession,
       })
     );
@@ -374,7 +371,6 @@ export async function exportWorkflowPng(workflowJson, options = {}) {
           bboxOverride,
           onProgress: reportProgress,
           perfLog,
-          compressionLevel: pngCompression,
           createRenderSession,
         })
       );

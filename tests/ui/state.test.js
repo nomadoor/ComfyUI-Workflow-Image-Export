@@ -99,7 +99,6 @@ test("toLastUsedState serializes only normalized export and scope values", () =>
     showLinks: true,
     maxLongEdge: 4096,
     exceedMode: "tile",
-    pngCompression: 7,
     scopeSelected: true,
     scopeOpacity: 0,
   });

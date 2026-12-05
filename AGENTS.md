@@ -16,7 +16,7 @@ This file defines working rules for coding agents in this repository.
 - Browser modules under `web/` are plain `.js`. ComfyUI serves `.js` with `Cache-Control: no-store`; any other extension (`.mjs` included) gets no cache header, so the browser keeps its own copy and goes on running the old file after an update, through a ComfyUI restart and a hard reload. Do not add `.mjs` files under `web/`.
 - ComfyUI imports every `.js` under `web/` once at startup (the `/extensions` list). `web/js/main.js` is the only file that calls `app.registerExtension`. Every other module only defines and exports: no code that runs on import, no import cycles. The startup import and `main.js`'s own imports load the same URL, so each module still runs once.
 - Import specifiers are plain relative paths with no query string; a query makes a second copy of the module.
-- Code that must load only on demand goes in the dot-directory `web/js/.lazy/`: ComfyUI serves it with `no-store` but does not list it. The vendored pako bundle lives there, because it sets `window.pako` when it runs.
+- Code that must load only on demand goes in the dot-directory `web/js/.lazy/`: ComfyUI serves it with `no-store` but does not list it.
 - Classic uses a LiteGraph renderer; Node 2.0 uses an established browser-compositor backend. Keep their rendering architectures separate.
 - Shared UI and export policy may cover both backends, but backend-specific repairs should remain isolated.
 
