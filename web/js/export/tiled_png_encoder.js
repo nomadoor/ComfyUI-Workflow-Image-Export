@@ -10,16 +10,6 @@ export function clampPngCompression(value) {
   return Math.min(9, Math.max(0, num));
 }
 
-async function resolvePako() {
-  if (window?.pako) return window.pako;
-  try {
-    const mod = await import("../.lazy/pako.min.js");
-    return mod?.default || mod?.pako || window?.pako || null;
-  } catch (_) {
-    return null;
-  }
-}
-
 function createPngChunk(type, data) {
   const typeBytes = new TextEncoder().encode(type);
   const lengthBytes = toUint32(data.length);
@@ -102,10 +92,7 @@ export async function encodePngFromTiles(width, height, renderTile, onProgress, 
   const useStored = level === 0;
   const storedStream = useStored ? createStoreDeflateStream() : null;
   const useStoredStream = Boolean(storedStream);
-  const pako = useStoredStream ? null : await resolvePako();
-  const usePako = Boolean(pako);
-  const hasCompressionStream = typeof CompressionStream !== "undefined";
-  if (!useStoredStream && !usePako && !hasCompressionStream) {
+  if (!useStoredStream && typeof CompressionStream === "undefined") {
     throw new Error("CompressionStream not available for tiled PNG export.");
   }
   const signature = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -130,59 +117,9 @@ export async function encodePngFromTiles(width, height, renderTile, onProgress, 
     tilesY,
     totalTiles,
     compression: level,
-    encoder: useStoredStream ? "store" : usePako ? "pako" : "stream",
+    encoder: useStoredStream ? "store" : "stream",
   });
   let completedTiles = 0;
-
-  if (usePako) {
-    const deflater = new pako.Deflate({ level });
-    const chunks = [];
-    deflater.onData = (chunk) => {
-      chunks.push(chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk));
-    };
-
-    for (let tileY = 0; tileY < height; tileY += TILE_SIZE) {
-      const tileH = Math.min(TILE_SIZE, height - tileY);
-      const rowTiles = [];
-      for (let tileX = 0; tileX < width; tileX += TILE_SIZE) {
-        const tileW = Math.min(TILE_SIZE, width - tileX);
-        const tileCanvas = await renderTile(tileX, tileY, tileW, tileH);
-        const tileCtx = tileCanvas.getContext("2d", { alpha: true });
-        if (!tileCtx) {
-          throw new Error("tile context unavailable");
-        }
-        const data = tileCtx.getImageData(0, 0, tileW, tileH).data;
-        rowTiles.push({ tileW, data });
-        completedTiles += 1;
-        if (onProgress) {
-          onProgress(completedTiles / totalTiles);
-        }
-      }
-      for (let row = 0; row < tileH; row += 1) {
-        const line = new Uint8Array(1 + width * 4);
-        line[0] = 0;
-        let offset = 1;
-        for (const tile of rowTiles) {
-          const start = row * tile.tileW * 4;
-          const end = start + tile.tileW * 4;
-          line.set(tile.data.subarray(start, end), offset);
-          offset += tile.tileW * 4;
-        }
-        deflater.push(line, false);
-      }
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    }
-    deflater.push(new Uint8Array(0), true);
-    if (deflater.err) {
-      throw new Error(deflater.msg || "pako deflate failed");
-    }
-    const compressed = concatUint8(...chunks);
-    const idatChunk = createPngChunk("IDAT", compressed);
-    const iendChunk = createPngChunk("IEND", new Uint8Array());
-    const png = concatUint8(signature, ihdrChunk, idatChunk, iendChunk);
-    perfLog?.("tile.encode.done");
-    return new Blob([png], { type: "image/png" });
-  }
 
   const rawStream = new ReadableStream({
     start(controller) {
