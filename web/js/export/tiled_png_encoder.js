@@ -1,15 +1,6 @@
 import { toUint32, concatUint8, crc32 } from "../core/utils.js";
 import { TILE_SIZE } from "./limits.js";
 
-const ADLER_MOD = 65521;
-const ADLER_NMAX = 5552;
-
-export function clampPngCompression(value) {
-  const num = Number.parseInt(value, 10);
-  if (!Number.isFinite(num)) return 6;
-  return Math.min(9, Math.max(0, num));
-}
-
 function createPngChunk(type, data) {
   const typeBytes = new TextEncoder().encode(type);
   const lengthBytes = toUint32(data.length);
@@ -17,84 +8,7 @@ function createPngChunk(type, data) {
   return concatUint8(lengthBytes, typeBytes, data, crcBytes);
 }
 
-function adler32Update(state, data) {
-  let a = state.a;
-  let b = state.b;
-  let index = 0;
-  const len = data.length;
-  while (index < len) {
-    const end = Math.min(index + ADLER_NMAX, len);
-    for (; index < end; index += 1) {
-      a += data[index];
-      b += a;
-    }
-    a %= ADLER_MOD;
-    b %= ADLER_MOD;
-  }
-  state.a = a;
-  state.b = b;
-}
-
-function createStoreDeflateStream() {
-  if (typeof TransformStream === "undefined") {
-    return null;
-  }
-  const MAX_BLOCK = 0xffff;
-  const adler = { a: 1, b: 0 };
-  let block = new Uint8Array(MAX_BLOCK);
-  let blockLen = 0;
-
-  const flushBlock = (controller, isFinal) => {
-    const len = blockLen;
-    const header = new Uint8Array(5 + len);
-    header[0] = isFinal ? 0x01 : 0x00;
-    header[1] = len & 0xff;
-    header[2] = (len >>> 8) & 0xff;
-    const nlen = (~len) & 0xffff;
-    header[3] = nlen & 0xff;
-    header[4] = (nlen >>> 8) & 0xff;
-    if (len > 0) {
-      header.set(block.subarray(0, len), 5);
-    }
-    controller.enqueue(header);
-    blockLen = 0;
-  };
-
-  return new TransformStream({
-    start(controller) {
-      controller.enqueue(new Uint8Array([0x78, 0x01]));
-    },
-    transform(chunk, controller) {
-      const data = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
-      adler32Update(adler, data);
-      let offset = 0;
-      while (offset < data.length) {
-        const space = MAX_BLOCK - blockLen;
-        const take = Math.min(space, data.length - offset);
-        block.set(data.subarray(offset, offset + take), blockLen);
-        blockLen += take;
-        offset += take;
-        if (blockLen === MAX_BLOCK) {
-          flushBlock(controller, false);
-        }
-      }
-    },
-    flush(controller) {
-      flushBlock(controller, true);
-      const adlerValue = (adler.b << 16) | adler.a;
-      controller.enqueue(toUint32(adlerValue >>> 0));
-    },
-  });
-}
-
-export async function encodePngFromTiles(width, height, renderTile, onProgress, perfLog, compressionLevel) {
-  const level = clampPngCompression(compressionLevel);
-  const useStored = level === 0;
-  const storedStream = useStored ? createStoreDeflateStream() : null;
-  const useStoredStream = Boolean(storedStream);
-  if (!useStoredStream && typeof CompressionStream === "undefined") {
-    throw new Error("CompressionStream not available for tiled PNG export.");
-  }
+export async function encodePngFromTiles(width, height, renderTile, onProgress, perfLog) {
   const signature = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   const ihdr = new Uint8Array(13);
   ihdr.set(toUint32(width), 0);
@@ -116,8 +30,6 @@ export async function encodePngFromTiles(width, height, renderTile, onProgress, 
     tilesX,
     tilesY,
     totalTiles,
-    compression: level,
-    encoder: useStoredStream ? "store" : "stream",
   });
   let completedTiles = 0;
 
@@ -163,13 +75,8 @@ export async function encodePngFromTiles(width, height, renderTile, onProgress, 
 
   const compressed = await timeSpan(
     perfLog,
-    useStoredStream ? "tile.encode.store" : "tile.encode.compress",
-    () => {
-      const stream = useStoredStream
-        ? rawStream.pipeThrough(storedStream)
-        : rawStream.pipeThrough(new CompressionStream("deflate"));
-      return new Response(stream).arrayBuffer();
-    }
+    "tile.encode.compress",
+    () => new Response(rawStream.pipeThrough(new CompressionStream("deflate"))).arrayBuffer()
   );
 
   const idatChunk = createPngChunk("IDAT", new Uint8Array(compressed));

@@ -36,20 +36,18 @@ function inflateIdat(bytes) {
   return inflateSync(Buffer.concat(idat));
 }
 
-for (const level of [0, 7]) {
-  test(`tiled PNG encoder writes every pixel across tiles at compression ${level}`, async () => {
-    const width = 2500;
-    const height = 3;
-    const blob = await encodePngFromTiles(width, height, renderTile, null, null, level);
-    const raw = inflateIdat(new Uint8Array(await blob.arrayBuffer()));
-    assert.equal(raw.length, height * (1 + width * 4));
-    for (const y of [0, 2]) {
-      const row = y * (1 + width * 4);
-      assert.equal(raw[row], 0);
-      for (const x of [0, 2047, 2048, 2499]) {
-        const pixel = row + 1 + x * 4;
-        assert.deepEqual([...raw.subarray(pixel, pixel + 4)], color(x, y), `pixel ${x},${y}`);
-      }
+test("tiled PNG encoder writes every pixel across tiles", async () => {
+  const width = 2500;
+  const height = 3;
+  const blob = await encodePngFromTiles(width, height, renderTile);
+  const raw = inflateIdat(new Uint8Array(await blob.arrayBuffer()));
+  assert.equal(raw.length, height * (1 + width * 4));
+  for (const y of [0, 2]) {
+    const row = y * (1 + width * 4);
+    assert.equal(raw[row], 0);
+    for (const x of [0, 2047, 2048, 2499]) {
+      const pixel = row + 1 + x * 4;
+      assert.deepEqual([...raw.subarray(pixel, pixel + 4)], color(x, y), `pixel ${x},${y}`);
     }
-  });
-}
+  }
+});
