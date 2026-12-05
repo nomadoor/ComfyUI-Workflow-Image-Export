@@ -1,0 +1,11 @@
+# Files kept in git for development but left out of the Comfy Registry archive (comfy node publish).
+tests/
+e2e/
+ops/
+docs/
+.github/
+.claude/
+.coderabbit.yaml
+.gitignore
+AGENTS.md
+package.json
