@@ -8,7 +8,6 @@ export const DEFAULTS = {
   showLinks: true,
   maxLongEdge: 4096,
   exceedMode: "tile",
-  pngCompression: 7,
 };
 
 function normalizeFormat(value) {
@@ -68,12 +67,6 @@ function normalizeNumber(value, fallback) {
   return fallback;
 }
 
-function normalizePngCompression(value) {
-  const num = Number.parseInt(value, 10);
-  if (!Number.isFinite(num)) return DEFAULTS.pngCompression;
-  return Math.min(9, Math.max(0, num));
-}
-
 export function normalizeState(raw) {
   return {
     format: normalizeFormat(raw?.format),
@@ -85,6 +78,5 @@ export function normalizeState(raw) {
     showLinks: normalizeBoolean(raw, "showLinks", DEFAULTS.showLinks),
     maxLongEdge: normalizeNumber(raw?.maxLongEdge, DEFAULTS.maxLongEdge),
     exceedMode: normalizeExceedMode(raw?.exceedMode),
-    pngCompression: normalizePngCompression(raw?.pngCompression),
   };
 }

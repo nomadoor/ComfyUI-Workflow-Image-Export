@@ -108,7 +108,6 @@ test("scaled tiled PNG preserves coordinates across encoder tile boundaries", as
       mediaSnapshotCache,
     },
     bboxOverride,
-    compressionLevel: 0,
     createRenderSession: async (_workflowJson, options) => {
       sessions += 1;
       sessionOptions = options;
@@ -174,7 +173,6 @@ test("fractional-scale final tile stays inside the clamped renderer canvas", asy
     workflowJson: { nodes: [] },
     options: { renderScaleFactor: scale, tileBleed: 64 },
     bboxOverride: bbox,
-    compressionLevel: 0,
     createRenderSession: async () => ({
       async render(options) {
         const tileBounds = computeTileBounds(
@@ -209,7 +207,6 @@ test("tiled PNG closes its render session exactly once when a tile fails", async
       workflowJson: { nodes: [] },
       options: { renderScaleFactor: 1, tileBleed: 64 },
       bboxOverride: { width: 5000, height: 1 },
-      compressionLevel: 0,
       createRenderSession: async () => ({
         async render() {
           throw new Error("tile failed");

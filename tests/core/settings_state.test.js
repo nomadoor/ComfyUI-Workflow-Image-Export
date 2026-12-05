@@ -45,13 +45,13 @@ test("normalizeState falls back to the default for unknown embed workflow string
   assert.equal(state.embedWorkflow, DEFAULTS.embedWorkflow);
 });
 
-test("normalizeState clamps png compression and keeps sane defaults", () => {
+test("normalizeState drops the old png compression and keeps sane defaults", () => {
   const state = normalizeState({
-    pngCompression: 99,
+    pngCompression: 9,
     nodeOpacity: -1,
     padding: "oops",
   });
-  assert.equal(state.pngCompression, 9);
+  assert.equal("pngCompression" in state, false);
   assert.equal(state.nodeOpacity, DEFAULTS.nodeOpacity);
   assert.equal(state.padding, DEFAULTS.padding);
 });

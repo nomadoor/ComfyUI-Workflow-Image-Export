@@ -87,7 +87,6 @@ export async function capture(options = {}) {
       padding: normalized.padding,
       nodeOpacity: normalized.nodeOpacity,
       scale: route.renderScale,
-      pngCompression: normalized.pngCompression,
       includeGrid: true,
       includeDomOverlays: true,
       debug: normalized.debug,
